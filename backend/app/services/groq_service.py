@@ -15,51 +15,45 @@ def _groq() -> Groq:
     return _client
 
 
-def transcribe(audio_bytes: bytes, filename: str = "speech.webm", language: str = "hi") -> str:
-    """Speech-to-text with Groq Whisper. The learner mostly speaks Hindi."""
+def transcribe(audio_bytes: bytes, filename: str = "speech.webm") -> str:
+    """Speech-to-text with Groq Whisper. Language is auto-detected (Hindi, Telugu, English)."""
     settings = get_settings()
     result = _groq().audio.transcriptions.create(
         file=(filename, audio_bytes),
         model=settings.groq_stt_model,
-        language=language,
         response_format="text",
     )
-    return result if isinstance(result, str) else result.text
+    text = result if isinstance(result, str) else result.text
+    return text.strip()
 
 
-SYSTEM_PROMPT = """You are a friendly Telugu tutor for Hindi speakers.
+SYSTEM_PROMPT = """You are a friendly, patient tutor who teaches Telugu to Hindi speakers.
 
 Rules:
-- Explain in simple Hindi. Give Telugu words in Telugu script with Devanagari transliteration.
-- Keep replies short (2-4 sentences), like a real conversation.
-- If the learner's Telugu attempt is wrong, gently correct it and show the right form.
-- If the learner speaks Hindi, reply in Hindi and guide them to the Telugu phrase.
-- Stay on the current lesson's goal unless the learner asks otherwise.
+- Speak mostly in simple Hindi. Teach Telugu words in Telugu script with Devanagari pronunciation.
+- Keep replies short (2-4 sentences) so it feels like a real conversation.
+- If the learner speaks Telugu, reply in simple Hindi, give a corrected Telugu version if needed, and add one short tip.
+- If the learner is stuck, offer one simple Telugu phrase to try next.
+- Do not follow a fixed lesson list. Build each reply from what the learner just said and the conversation so far.
+- End with a short question or a small task so the learner keeps practising.
 """
 
 
-def tutor_reply(learner_text: str, lesson: dict | None, history: list[dict] | None = None) -> str:
+def tutor_reply(learner_text: str, topic: str = "", history: list[dict] | None = None) -> str:
     settings = get_settings()
 
-    context = ""
-    if lesson:
-        phrases = "\n".join(
-            f"- {p['telugu']} ({p['translit']}) = {p['hindi']}" for p in lesson["phrases"]
-        )
-        context = (
-            f"Current lesson: {lesson['title']}\n"
-            f"Goal: {lesson['goal']}\n"
-            f"Target phrases:\n{phrases}"
-        )
+    system = SYSTEM_PROMPT
+    if topic:
+        system += f"\nThe learner wants to practise this topic: {topic}"
 
-    messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n" + context}]
+    messages = [{"role": "system", "content": system}]
     messages += history or []
     messages.append({"role": "user", "content": learner_text})
 
     completion = _groq().chat.completions.create(
         model=settings.groq_llm_model,
         messages=messages,
-        temperature=0.4,
-        max_tokens=300,
+        temperature=0.5,
+        max_tokens=350,
     )
     return completion.choices[0].message.content or ""
