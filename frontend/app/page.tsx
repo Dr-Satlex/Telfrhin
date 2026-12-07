@@ -2,7 +2,8 @@
 
 import type { CSSProperties } from "react";
 import { useRef, useState } from "react";
-import { sendTutorTurn, type ChatMessage } from "@/lib/api";
+import { LiveKitRoom, VideoConference } from "@livekit/components-react";
+import { fetchToken, sendTutorTurn, type ChatMessage } from "@/lib/api";
 
 const card: CSSProperties = {
   border: "1px solid #334155",
@@ -24,6 +25,11 @@ function bigButton(color: string): CSSProperties {
   };
 }
 
+// Removes markdown symbols (**bold**, # headings, `code`) so they don't show on screen or get read aloud.
+function cleanText(text: string): string {
+  return text.replace(/[*#`]/g, "").trim();
+}
+
 function speak(text: string, lang = "hi-IN") {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   window.speechSynthesis.cancel();
@@ -39,7 +45,72 @@ function stopSpeaking() {
   }
 }
 
-export default function TutorPage() {
+function VideoRoom() {
+  const [roomName, setRoomName] = useState("practice");
+  const [conn, setConn] = useState<{ token: string; url: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function join() {
+    setError(null);
+    setLoading(true);
+    try {
+      const t = await fetchToken(roomName, "Learner");
+      setConn({ token: t.token, url: t.url });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (conn) {
+    return (
+      <div data-lk-theme="default" style={{ height: "70vh", borderRadius: 12, overflow: "hidden", marginTop: 16 }}>
+        <LiveKitRoom
+          serverUrl={conn.url}
+          token={conn.token}
+          connect
+          video
+          audio
+          style={{ height: "100%" }}
+          onDisconnected={() => setConn(null)}
+        >
+          <VideoConference />
+        </LiveKitRoom>
+      </div>
+    );
+  }
+
+  return (
+    <section style={card}>
+      <label style={{ display: "block" }}>
+        Room name
+        <input
+          value={roomName}
+          onChange={(e) => setRoomName(e.target.value)}
+          style={{
+            display: "block",
+            width: "100%",
+            padding: 10,
+            marginTop: 6,
+            borderRadius: 8,
+            border: "1px solid #334155",
+            background: "#1e293b",
+            color: "inherit",
+            boxSizing: "border-box",
+          }}
+        />
+      </label>
+      <button onClick={join} disabled={loading} style={{ ...bigButton("#38bdf8"), marginTop: 14 }}>
+        {loading ? "Joining…" : "📹 Join video room"}
+      </button>
+      {error && <p style={{ color: "#f87171", whiteSpace: "pre-wrap" }}>{error}</p>}
+    </section>
+  );
+}
+
+function TutorScreen() {
   const [topic, setTopic] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [recording, setRecording] = useState(false);
@@ -93,9 +164,10 @@ export default function TutorPage() {
       setBusy(true);
       try {
         const res = await sendTutorTurn(blob, topicRef.current, historyRef.current);
+        const reply = cleanText(res.reply);
         addMessage({ role: "user", content: res.transcript });
-        addMessage({ role: "assistant", content: res.reply });
-        if (readAloudRef.current) speak(res.reply);
+        addMessage({ role: "assistant", content: reply });
+        if (readAloudRef.current) speak(reply);
       } catch (e) {
         setError((e as Error).message);
       } finally {
@@ -121,12 +193,7 @@ export default function TutorPage() {
   }
 
   return (
-    <main style={{ maxWidth: 720, margin: "0 auto", padding: 24 }}>
-      <h1 style={{ marginBottom: 4 }}>తెలుగు నేర్చుకోండి · Learn Telugu</h1>
-      <p style={{ marginTop: 0, opacity: 0.8 }}>
-        Speak with your AI tutor. It explains in Hindi and teaches you Telugu as you talk.
-      </p>
-
+    <>
       <section style={card}>
         <label style={{ display: "block" }}>
           Topic (optional)
@@ -208,6 +275,43 @@ export default function TutorPage() {
           </div>
         )}
       </section>
+    </>
+  );
+}
+
+export default function HomePage() {
+  const [tab, setTab] = useState<"tutor" | "video">("tutor");
+
+  function tabStyle(active: boolean): CSSProperties {
+    return {
+      flex: 1,
+      padding: "10px 12px",
+      borderRadius: 10,
+      border: "1px solid #334155",
+      background: active ? "#38bdf8" : "#1e293b",
+      color: active ? "#0f172a" : "inherit",
+      fontWeight: 600,
+      fontSize: 16,
+    };
+  }
+
+  return (
+    <main style={{ maxWidth: 720, margin: "0 auto", padding: 24 }}>
+      <h1 style={{ marginBottom: 4 }}>తెలుగు నేర్చుకోండి · Learn Telugu</h1>
+      <p style={{ marginTop: 0, opacity: 0.8 }}>
+        Speak with your AI tutor. It explains in Hindi and teaches you Telugu as you talk.
+      </p>
+
+      <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+        <button onClick={() => setTab("tutor")} style={tabStyle(tab === "tutor")}>
+          🤖 AI Tutor
+        </button>
+        <button onClick={() => setTab("video")} style={tabStyle(tab === "video")}>
+          📹 Video room
+        </button>
+      </div>
+
+      {tab === "tutor" ? <TutorScreen /> : <VideoRoom />}
     </main>
   );
 }
