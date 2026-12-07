@@ -1,10 +1,6 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-export type LessonSummary = { id: string; title: string; goal: string };
-
-export type Phrase = { telugu: string; translit: string; hindi: string };
-
-export type Lesson = LessonSummary & { phrases: Phrase[] };
+export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -17,27 +13,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Backend returned error ${res.status}: ${text.slice(0, 200)}`);
+    throw new Error(`Backend returned error ${res.status}: ${text.slice(0, 300)}`);
   }
   return res.json();
 }
 
-export function fetchLessons(): Promise<LessonSummary[]> {
-  return request<LessonSummary[]>("/api/lessons");
-}
-
-export function fetchLesson(id: string): Promise<Lesson> {
-  return request<Lesson>(`/api/lessons/${id}`);
-}
-
-export function fetchToken(room: string, name: string): Promise<{ token: string; url: string; room: string }> {
-  const params = new URLSearchParams({ room, name });
-  return request<{ token: string; url: string; room: string }>(`/api/token?${params}`);
-}
-
-export function sendTutorTurn(audio: Blob, lessonId: string): Promise<{ transcript: string; reply: string }> {
+export function sendTutorTurn(
+  audio: Blob,
+  topic: string,
+  history: ChatMessage[]
+): Promise<{ transcript: string; reply: string }> {
   const form = new FormData();
   form.append("audio", audio, "speech.webm");
-  form.append("lesson_id", lessonId);
-  return request<{ transcript: string; reply: string }>("/api/tutor/turn", { method: "POST", body: form });
+  form.append("topic", topic);
+  form.append("history", JSON.stringify(history.slice(-10)));
+  return request<{ transcript: string; reply: string }>("/api/tutor/turn", {
+    method: "POST",
+    body: form,
+  });
 }
