@@ -8,7 +8,7 @@ class Settings(BaseSettings):
 
     groq_api_key: str = ""
     groq_stt_model: str = "whisper-large-v3-turbo"
-    groq_llm_model: str = "llama-3.3-70b-versatile"
+    groq_llm_model: str = "openai/gpt-oss-120b"
 
     livekit_url: str = ""
     livekit_api_key: str = ""
