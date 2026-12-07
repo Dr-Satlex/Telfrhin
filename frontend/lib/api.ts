@@ -32,3 +32,8 @@ export function sendTutorTurn(
     body: form,
   });
 }
+
+export function fetchToken(room: string, name: string): Promise<{ token: string; url: string; room: string }> {
+  const params = new URLSearchParams({ room, name });
+  return request<{ token: string; url: string; room: string }>(`/api/token?${params}`);
+}
