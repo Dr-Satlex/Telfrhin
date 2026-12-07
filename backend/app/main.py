@@ -1,12 +1,14 @@
 import json
+import re
+import uuid
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.services import groq_service
+from app.services import groq_service, livekit_service
 
-app = FastAPI(title="Telugu Tutor API", version="0.2.0")
+app = FastAPI(title="Telugu Tutor API", version="0.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -20,6 +22,20 @@ app.add_middleware(
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/token")
+def get_token(room: str, name: str = "Learner"):
+    """Issue a LiveKit token for the video room. Room names are sanitized."""
+    safe_room = re.sub(r"[^a-zA-Z0-9_-]", "", room)[:64]
+    if not safe_room:
+        raise HTTPException(status_code=400, detail="Invalid room name")
+    identity = f"learner-{uuid.uuid4().hex[:8]}"
+    try:
+        token = livekit_service.create_join_token(room=safe_room, identity=identity, name=name[:40])
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"token": token, "url": get_settings().livekit_url, "room": safe_room}
 
 
 def parse_history(raw: str) -> list[dict]:
