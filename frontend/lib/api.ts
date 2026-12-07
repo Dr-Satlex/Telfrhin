@@ -1,34 +1,181 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+"use client";
 
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+import type { CSSProperties } from "react";
+import { useRef, useState } from "react";
+import { sendTutorTurn, type ChatMessage } from "@/lib/api";
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
-  } catch {
-    throw new Error(
-      `Could not reach the backend at ${API_URL}. Check that it is awake and that CORS_ORIGINS in Render is exactly https://telfrhin.vercel.app`
-    );
-  }
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Backend returned error ${res.status}: ${text.slice(0, 300)}`);
-  }
-  return res.json();
+const card: CSSProperties = {
+  border: "1px solid #334155",
+  borderRadius: 12,
+  padding: 16,
+  marginTop: 16,
+};
+
+function bigButton(color: string): CSSProperties {
+  return {
+    padding: "14px 16px",
+    borderRadius: 10,
+    border: "none",
+    background: color,
+    color: "#0f172a",
+    fontWeight: 700,
+    fontSize: 18,
+    width: "100%",
+  };
 }
 
-export function sendTutorTurn(
-  audio: Blob,
-  topic: string,
-  history: ChatMessage[]
-): Promise<{ transcript: string; reply: string }> {
-  const form = new FormData();
-  form.append("audio", audio, "speech.webm");
-  form.append("topic", topic);
-  form.append("history", JSON.stringify(history.slice(-10)));
-  return request<{ transcript: string; reply: string }>("/api/tutor/turn", {
-    method: "POST",
-    body: form,
-  });
+export default function TutorPage() {
+  const [topic, setTopic] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [recording, setRecording] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Refs hold the latest values, so the recorder's stop handler never reads stale state.
+  const topicRef = useRef("");
+  const historyRef = useRef<ChatMessage[]>([]);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  function addMessage(m: ChatMessage) {
+    historyRef.current = [...historyRef.current, m];
+    setMessages(historyRef.current);
+  }
+
+  function onTopicChange(value: string) {
+    setTopic(value);
+    topicRef.current = value;
+  }
+
+  async function start() {
+    setError(null);
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setError("Microphone access was blocked. Allow it in your browser settings and try again.");
+      return;
+    }
+
+    const recorder = new MediaRecorder(stream);
+    chunksRef.current = [];
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data);
+    };
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(chunksRef.current, { type: recorder.mimeType });
+      setBusy(true);
+      try {
+        const res = await sendTutorTurn(blob, topicRef.current, historyRef.current);
+        addMessage({ role: "user", content: res.transcript });
+        addMessage({ role: "assistant", content: res.reply });
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    recorder.start();
+    recorderRef.current = recorder;
+    setRecording(true);
+  }
+
+  function stop() {
+    recorderRef.current?.stop();
+    setRecording(false);
+  }
+
+  function clearChat() {
+    historyRef.current = [];
+    setMessages([]);
+    setError(null);
+  }
+
+  return (
+    <main style={{ maxWidth: 720, margin: "0 auto", padding: 24 }}>
+      <h1 style={{ marginBottom: 4 }}>తెలుగు నేర్చుకోండి · Learn Telugu</h1>
+      <p style={{ marginTop: 0, opacity: 0.8 }}>
+        Speak with your AI tutor. It explains in Hindi and teaches you Telugu as you talk.
+      </p>
+
+      <section style={card}>
+        <label style={{ display: "block" }}>
+          Topic (optional)
+          <input
+            value={topic}
+            onChange={(e) => onTopicChange(e.target.value)}
+            placeholder="e.g. ordering food, asking directions"
+            style={{
+              display: "block",
+              width: "100%",
+              padding: 10,
+              marginTop: 6,
+              borderRadius: 8,
+              border: "1px solid #334155",
+              background: "#1e293b",
+              color: "inherit",
+              boxSizing: "border-box",
+            }}
+          />
+        </label>
+      </section>
+
+      <section style={card}>
+        {!recording ? (
+          <button onClick={start} disabled={busy} style={bigButton("#38bdf8")}>
+            🎤 Start speaking
+          </button>
+        ) : (
+          <button onClick={stop} style={bigButton("#f87171")}>
+            ■ Stop and send
+          </button>
+        )}
+        {busy && <p style={{ opacity: 0.7 }}>Tutor is thinking…</p>}
+        {error && <p style={{ color: "#f87171", whiteSpace: "pre-wrap" }}>{error}</p>}
+      </section>
+
+      <section style={card}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>Conversation</h2>
+          {messages.length > 0 && (
+            <button
+              onClick={clearChat}
+              style={{ background: "none", border: "none", color: "#38bdf8", fontSize: 16 }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        {messages.length === 0 ? (
+          <p style={{ opacity: 0.7 }}>
+            Tap “Start speaking” and say hello, for example “नमस्ते”.
+          </p>
+        ) : (
+          <div style={{ display: "grid", gap: 12, marginTop: 12 }}>
+            {messages.map((m, i) => (
+              <div
+                key={i}
+                style={{
+                  alignSelf: m.role === "user" ? "end" : "start",
+                  background: m.role === "user" ? "#1e3a5f" : "#1e293b",
+                  padding: 12,
+                  borderRadius: 12,
+                  maxWidth: "85%",
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                <div style={{ fontSize: 12, opacity: 0.6, marginBottom: 4 }}>
+                  {m.role === "user" ? "You" : "Tutor"}
+                </div>
+                {m.content}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </main>
+  );
 }
