@@ -2,8 +2,91 @@
 
 import { LiveKitRoom, VideoConference } from "@livekit/components-react";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
-import { fetchLesson, fetchToken, type Lesson } from "@/lib/api";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { fetchLesson, fetchToken, sendTutorTurn, type Lesson } from "@/lib/api";
+
+function TutorPanel({ lessonId }: { lessonId: string }) {
+  const [recording, setRecording] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const [reply, setReply] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  async function start() {
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType });
+        setBusy(true);
+        try {
+          const res = await sendTutorTurn(blob, lessonId);
+          setTranscript(res.transcript);
+          setReply(res.reply);
+        } catch (e) {
+          setError((e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setRecording(true);
+    } catch {
+      setError("Microphone access was blocked. Allow it in your browser settings.");
+    }
+  }
+
+  function stop() {
+    recorderRef.current?.stop();
+    setRecording(false);
+  }
+
+  return (
+    <div style={{ marginTop: 24, borderTop: "1px solid #334155", paddingTop: 16 }}>
+      <h3 style={{ marginTop: 0 }}>Talk to the tutor</h3>
+
+      {!recording ? (
+        <button
+          onClick={start}
+          disabled={busy}
+          style={{ padding: "10px 16px", borderRadius: 8, border: "none", background: "#38bdf8", color: "#0f172a", fontWeight: 600, width: "100%" }}
+        >
+          🎤 Start speaking
+        </button>
+      ) : (
+        <button
+          onClick={stop}
+          style={{ padding: "10px 16px", borderRadius: 8, border: "none", background: "#f87171", color: "#0f172a", fontWeight: 600, width: "100%" }}
+        >
+          ■ Stop and send
+        </button>
+      )}
+
+      {busy && <p style={{ opacity: 0.7 }}>Thinking…</p>}
+      {error && <p style={{ color: "#f87171" }}>{error}</p>}
+
+      {transcript && (
+        <p style={{ marginTop: 12 }}>
+          <strong>You said:</strong> {transcript}
+        </p>
+      )}
+      {reply && (
+        <p style={{ marginTop: 8, whiteSpace: "pre-wrap" }}>
+          <strong>Tutor:</strong> {reply}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function CallInner() {
   const params = useSearchParams();
@@ -28,7 +111,7 @@ function CallInner() {
   if (!conn || !lesson) return <p style={{ padding: 32 }}>Connecting…</p>;
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 320px", height: "100vh" }}>
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 340px", height: "100vh" }}>
       <div data-lk-theme="default" style={{ height: "100%" }}>
         <LiveKitRoom serverUrl={conn.url} token={conn.token} connect video audio style={{ height: "100%" }}>
           <VideoConference />
@@ -47,6 +130,8 @@ function CallInner() {
             </li>
           ))}
         </ul>
+
+        <TutorPanel lessonId={lesson.id} />
       </aside>
     </div>
   );
